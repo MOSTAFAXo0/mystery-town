@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mystery Town | MT</title>
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@700&family=Tajawal:wght@400;700&family=Orbitron:wght@900&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0604;--card:#1d100a;--a:#ff7a00;--b:#b8330a;--t:#fff6ef}
+*{box-sizing:border-box;margin:0}
+body{background:radial-gradient(at top,var(--card),var(--bg) 60%) fixed var(--bg);color:var(--t);font-family:Tajawal,sans-serif;min-height:100vh;transition:.6s}
+main{max-width:1000px;margin:auto;padding:16px}
+h1,h2{font-family:'Reem Kufi';color:var(--a);margin:10px 0}
+img.logo{width:44px;height:44px;object-fit:cover;border-radius:50%;vertical-align:middle;margin-inline-end:8px}
+button,input,select,textarea{font:inherit;color:var(--t);background:var(--card);border:1px solid var(--b);border-radius:8px;padding:9px 14px}
+button{cursor:pointer}button.sel{background:var(--a);color:var(--bg)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.box{background:var(--card);border:1px solid var(--b);border-radius:12px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+.menu button{font:700 1.2rem 'Reem Kufi';padding:20px;text-align:right}
+.live{border-color:#ff3b5c;box-shadow:0 0 14px #ff3b5c66}
+.money{font:900 2.4rem Orbitron;color:var(--a);direction:ltr}
+iframe{width:100%;aspect-ratio:16/9;border:0;background:#000}
+.quiz img{width:100%;max-height:320px;object-fit:contain;filter:blur(18px)}.quiz img.clear{filter:none}
+dialog{background:var(--bg);color:var(--t);border:1px solid var(--a);border-radius:12px;width:min(92vw,420px)}
+dialog>form>*{width:100%;margin:6px 0}
+#intro,#gate{position:fixed;inset:0;z-index:9;background:#000;display:grid;place-items:center;text-align:center;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+#hero{position:relative;opacity:0;transform:scale(2.4);filter:blur(20px);transition:1s cubic-bezier(.2,.9,.2,1)}
+#intro.boom #hero{opacity:1;transform:none;filter:none}
+#intro.boom{animation:shake .5s}
+#intro.boom:after{content:'';position:absolute;inset:0;background:#fff;pointer-events:none;animation:flash 1s forwards}
+#hero img{width:min(60vw,260px);filter:drop-shadow(0 0 40px #ff5a00);mix-blend-mode:screen;mask-image:radial-gradient(circle,#000 55%,transparent 72%)}
+#hero h1{font-size:clamp(2.2rem,11vw,5rem);background:linear-gradient(90deg,#ff7a00,#fff,#ff2a00,#ff7a00);background-size:300%;-webkit-background-clip:text;color:transparent;animation:shine 4s linear infinite}
+#skip{position:absolute;bottom:20px;left:20px}
+#gate{background:var(--bg);animation:gate 2.6s forwards;pointer-events:none}
+#gate img{width:240px;border-radius:50%;animation:spin 1.4s}
+@keyframes flash{to{opacity:0}}
+@keyframes shake{20%,60%{translate:-10px 6px}40%,80%{translate:10px -6px}}
+@keyframes shine{to{background-position:300%}}
+@keyframes spin{from{transform:rotateY(540deg) scale(0)}}
+@keyframes gate{80%{opacity:1}to{opacity:0;visibility:hidden}}
+</style>
+</head>
+<body>
+<div id="intro"><canvas id="fx"></canvas>
+  <div id="hero"><img src="images/mt.jpg" alt="" onerror="this.remove()"><h1>MYSTERY TOWN</h1><p>مدينة الغموض، كل أبطالها بمكان واحد</p><br><button id="enter">ادخل المدينة</button></div>
+  <button id="skip">تخطي</button></div>
+<main id="app"></main>
+<dialog id="dlg"></dialog>
+<script>
+const $ = s => document.querySelector(s);
+const h = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.flat().filter(x => x != null && x !== false)); return e; };
+const btn = (text, fn, cls) => h('button', { type: 'button', onclick: fn, className: cls || '' }, text);
+
+// الأقسام: الاسم، ألوان الثيم (غيّرها حسب الشعار)، الميزات
+const S = {
+  secret: { n: 'قطاع السيكرت سيرفس', c: ['#0a1020', '#141d33', '#c9a25a', '#3d5078'], news: 1, ranks: 1, budget: 1, gate: 1 },
+  swat: { n: 'قطاع السوات', c: ['#08090d', '#121829', '#c9ccd3', '#7a1f2b'], news: 1, ranks: 1, budget: 1 },
+  police: { n: 'قطاع الشرطة', c: ['#081428', '#122a4d', '#d8b45a', '#3566a8'], news: 1, ranks: 1 },
+  citizens: { n: 'المواطنين', c: ['#0e0e10', '#1b1a1e', '#d9b35b', '#9c2a33'] },
+  talon: { n: 'شرطة تالون', c: ['#160909', '#33101a', '#d6a865', '#8a4b2d'], news: 1 }
+};
+let db, page = 'home', tab = 'الكل', status = {};
+const logo = k => h('img', { src: `images/${k}.jpg`, className: 'logo', alt: '', onerror() { this.remove(); } });
+
+async function load() {
+  const r = await fetch('/api/data'), d = await r.json();
+  if (!r.ok) throw new Error(d.error);
+  db = { news: {}, budget: {}, ranks: {}, streamers: [], schedule: [], quiz: [], ...d };
+}
+// نافذة تعديل: كل تغيير يحتاج الرمز
+function edit(title, fields, apply) {
+  const d = $('#dlg'), inputs = {};
+  const parts = [...fields, ['code', 'الرمز', 'password']].map(([k, label, type, val]) => {
+    let i;
+    if (Array.isArray(type)) i = h('select', {}, type.map(([v, t]) => h('option', { value: v }, t)));
+    else if (type === 'area') i = h('textarea', { rows: 6 });
+    else i = h('input', { type: type || 'text' });
+    i.required = true; i.placeholder = label; i.ariaLabel = label;
+    if (val != null) i.value = val;
+    return inputs[k] = i;
+  });
+  const form = h('form', { onsubmit: async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value.trim()]));
+    const next = structuredClone(db); apply(next, v);
+    try {
+      const r = await fetch('/api/data', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: v.code, next }) });
+      const j = await r.json();
+      if (!r.ok) return alert(j.error);
+      db = { ...next, ...j }; d.close(); render(); check();
+    } catch { alert('ما انحفظ، تأكد من النت'); }
+  } }, h('h2', {}, title), parts, h('button', {}, 'تأكيد'), btn('إلغاء', () => d.close()));
+  d.replaceChildren(form); d.showModal();
+}
+const del = (pick, item) => btn('حذف', () => edit('حذف', [], n => { const a = pick(n); a.splice(a.findIndex(x => x.id === item.id), 1); }));
+
+function news(k) {
+  const list = (db.news[k] || []).filter(x => !x.exp || x.exp > Date.now());
+  const H = 3600e3;
+  return [h('h2', {}, k === 'server' ? 'أخبار السيرفر' : 'أخبار القطاع'),
+    btn('انشر خبر', () => edit('خبر جديد', [['text', 'نص الخبر', 'area'], ['dur', 'المدة', [[0, 'دائم'], [6, '6 ساعات'], [24, 'يوم'], [48, 'يومين'], [72, '3 أيام'], [168, 'أسبوع'], [336, 'أسبوعين']]]], (n, v) => {
+      (n.news[k] ||= []).unshift({ id: Date.now(), text: v.text, exp: +v.dur ? Date.now() + v.dur * H : 0 });
+    })),
+    h('div', { className: 'row' }),
+    list.length ? list.map(x => h('div', { className: 'box row' }, h('p', { style: 'flex:1' }, x.text), del(n => n.news[k], x))) : h('p', {}, 'ماكو أخبار حالياً')];
+}
+
+const key = s => s.platform + ':' + s.user.toLowerCase();
+async function check(extra = []) {
+  const all = [...db.streamers, ...extra], q = p => all.filter(s => s.platform === p).map(s => s.user).join(',');
+  try { Object.assign(status, (await (await fetch(`/api/status?kick=${q('kick')}&twitch=${q('twitch')}`)).json()).status); } catch {}
+  if (['all', ...Object.keys(S)].includes(page) && !$('#player')?.firstChild) render();
+}
+function watch(s) {
+  const u = encodeURIComponent(s.user);
+  $('#player').replaceChildren(h('iframe', { allow: 'autoplay; fullscreen', allowFullscreen: true, src: s.platform === 'kick' ? 'https://player.kick.com/' + u : `https://player.twitch.tv/?channel=${u}&parent=${location.hostname}` }), btn('إغلاق البث', () => $('#player').replaceChildren()));
+  $('#player').scrollIntoView();
+}
+function card(s, removable) {
+  const i = status[key(s)];
+  return h('div', { className: 'box' + (i?.live ? ' live' : '') }, h('h2', {}, s.name || s.user),
+    h('p', {}, i ? (i.live ? `🔴 يبث الآن (${i.viewers})` : 'ما يبث حالياً') : 'الحالة غير معروفة'),
+    btn('شاهد القناة', () => watch(s)), removable && del(n => n.streamers, s));
+}
+const platforms = ['platform', 'المنصة', [['kick', 'Kick'], ['twitch', 'Twitch']]];
+function streamers(k) {
+  const list = db.streamers.filter(s => (!k || s.section === k) && (tab === 'الكل' || status[key(s)]?.live));
+  return [h('div', { id: 'player' }),
+    h('div', { className: 'row' }, ['الكل', 'المباشر'].map(t => btn(t, () => { tab = t; render(); }, t === tab ? 'sel' : '')),
+      btn('أضف ستريمر', () => edit('ستريمر جديد', [['name', 'الاسم'], ['user', 'يوزر القناة'], platforms, ['section', 'القسم', Object.entries(S).map(([v, x]) => [v, x.n]), k]], (n, v) => n.streamers.push({ id: Date.now(), name: v.name, user: v.user, platform: v.platform, section: v.section })))),
+    h('div', { className: 'grid' }, list.map(s => card(s, true))),
+    !list.length && h('p', {}, 'ماكو أحد هنا حالياً')];
+}
+
+function sector(k) {
+  const x = S[k], ranks = db.ranks[k] || '';
+  return [h('h1', {}, logo(k), x.n),
+    x.budget && h('div', { className: 'box' }, h('h2', {}, 'ميزانية القطاع'), h('div', { className: 'money' }, '$' + Number(db.budget[k] || 0).toLocaleString('en')),
+      btn('تعديل الميزانية', () => edit('الميزانية', [['m', 'الرقم', 'number', db.budget[k]]], (n, v) => n.budget[k] = +v.m))),
+    x.ranks && h('div', { className: 'row' }, btn('جدول الرتب', () => go('ranks-' + k))),
+    streamers(k), x.news && news(k)];
+}
+function ranksPage(k) {
+  const lines = (db.ranks[k] || '').split('\n').filter(Boolean);
+  return [h('h1', {}, 'رتب ' + S[k].n), btn('رجوع للقطاع', () => go(k)),
+    btn('تعديل الرتب', () => edit('كل سطر: الرتبة: الأسماء', [['r', 'القائد: فلان، علان', 'area', db.ranks[k]]], (n, v) => n.ranks[k] = v.r)),
+    h('div', { className: 'row' }),
+    lines.map(l => { const [r, ...names] = l.split(':'); return h('div', { className: 'box' }, h('h2', {}, r), names.join(':')); })];
+}
+
+function searchPage() {
+  const name = h('input', { placeholder: 'اسم الستريمر أو يوزر قناته' }), pf = h('select', {}, h('option', { value: 'kick' }, 'Kick'), h('option', { value: 'twitch' }, 'Twitch')), out = h('div', { className: 'grid' });
+  const find = async e => {
+    e.preventDefault();
+    const q = name.value.trim(); if (!q) return;
+    let found = db.streamers.filter(s => (s.name + ' ' + s.user).toLowerCase().includes(q.toLowerCase()));
+    const outside = !found.length;
+    if (outside) found = [{ user: q, platform: pf.value }];
+    out.replaceChildren('دا أبحث...');
+    await check(found);
+    out.replaceChildren(...found.map(s => outside && !status[key(s)] ? h('p', {}, 'ما لكيت القناة') : card(s)));
+  };
+  return [h('h1', {}, 'منصة البثوث'), h('form', { className: 'row', onsubmit: find }, name, pf, h('button', {}, 'بحث')), h('div', { id: 'player' }), out,
+    h('h2', {}, 'مواعيد البثوث'),
+    btn('أضف موعد', () => edit('موعد بث', [['name', 'اسم القناة'], ['time', 'الوقت', 'datetime-local']], (n, v) => n.schedule.push({ id: Date.now(), name: v.name, time: v.time }))),
+    [...db.schedule].sort((a, b) => a.time.localeCompare(b.time)).map(x => h('div', { className: 'box row' }, h('p', { style: 'flex:1' }, `${x.name}: ${new Date(x.time).toLocaleString('ar-IQ')}`), del(n => n.schedule, x)))];
+}
+
+// النقاط محفوظة بهذا الجهاز
+const saved = () => { try { return JSON.parse(localStorage.mtq) || { p: 0, done: [] }; } catch { return { p: 0, done: [] }; } };
+function quizPage() {
+  const me = saved(), score = h('h2', {}, 'نقاطك: ' + me.p);
+  return [h('h1', {}, 'الفعاليات'), score,
+    btn('أضف سؤال', () => edit('سؤال جديد', [['type', 'الفعالية', [['who', 'خمن الشخصية'], ['blur', 'الصورة المغوشة']]], ['q', 'التلميح أو السؤال'], ['img', 'رابط الصورة أو images/اسمها.png'], ['a', 'الجواب الصحيح'], ['b', 'خطأ 1'], ['c', 'خطأ 2'], ['d', 'خطأ 3']], (n, v) => n.quiz.push({ id: Date.now(), type: v.type, q: v.q, img: v.img, o: [v.a, v.b, v.c, v.d] }))),
+    ['who', 'blur'].map(t => [h('h2', {}, t === 'who' ? 'خمن الشخصية' : 'الصورة المغوشة'),
+      db.quiz.filter(x => x.type === t).map(x => {
+        const done = me.done.includes(x.id);
+        const img = h('img', { src: x.img, alt: '', className: t === 'who' || done ? 'clear' : '' });
+        const msg = h('p', {}, done ? 'جاوبت على هذا السؤال' : '');
+        const opts = h('div', { className: 'row' }, [...x.o].sort(() => Math.random() - .5).map(o => btn(o, () => {
+          const s = saved(); if (s.done.includes(x.id)) return;
+          const ok = o === x.o[0]; s.done.push(x.id); if (ok) s.p += 50;
+          localStorage.mtq = JSON.stringify(s);
+          msg.textContent = ok ? 'صح، ربحت 50 نقطة' : 'غلط، الجواب: ' + x.o[0];
+          score.textContent = 'نقاطك: ' + s.p; img.className = 'clear';
+        })));
+        return h('div', { className: 'box quiz' }, h('p', {}, x.q), img, opts, msg, del(n => n.quiz, x));
+      })])];
+}
+
+function home() {
+  const items = [['news', 'أخبار السيرفر'], ['quiz', 'الفعاليات'], ['search', 'منصة البثوث'], ['all', 'كل الأقسام'], ...Object.entries(S).map(([k, x]) => [k, x.n])];
+  return [h('h1', {}, logo('mt'), 'Mystery Town'), h('div', { className: 'grid menu' }, items.map(([k, n]) => btn([S[k] ? logo(k) : '', n].length && n, () => go(k))).map((b, i) => { const k = items[i][0]; if (S[k]) b.prepend(logo(k)); return b; }))];
+}
+function go(p) {
+  page = p; tab = 'الكل';
+  const c = S[p.replace('ranks-', '')]?.c || ['#0b0604', '#1d100a', '#ff7a00', '#b8330a'];
+  ['bg', 'card', 'a', 'b'].forEach((v, i) => document.documentElement.style.setProperty('--' + v, c[i]));
+  $('#gate')?.remove();
+  if (S[p]?.gate) document.body.append(h('div', { id: 'gate' }, h('div', {}, h('img', { src: `images/${p}.jpg`, alt: '', onerror() { this.remove(); } }), h('h1', {}, 'أهلاً بك في ' + S[p].n))));
+  render(); scrollTo(0, 0);
+}
+function render() {
+  const views = { home, news: () => news('server'), quiz: quizPage, search: searchPage, all: () => [h('h1', {}, 'كل الأقسام'), streamers()] };
+  const view = page.startsWith('ranks-') ? ranksPage(page.slice(6)) : S[page] ? sector(page) : views[page]();
+  $('#app').replaceChildren(h('div', {}, page !== 'home' && btn('القائمة الرئيسية', () => go('home')), view.flat(3).filter(Boolean)));
+}
+
+// انميشن البداية: جزيئات تدور وتتجمع على شكل MT ثم انفجار
+(function intro() {
+  const cv = $('#fx'), g = cv.getContext('2d'), W = cv.width = innerWidth, H = cv.height = innerHeight;
+  const off = h('canvas', { width: W, height: H }).getContext('2d');
+  off.font = `900 ${Math.min(W * .42, 320)}px Orbitron, sans-serif`; off.textAlign = 'center'; off.textBaseline = 'middle'; off.fillText('MT', W / 2, H / 2);
+  const px = off.getImageData(0, 0, W, H).data, pts = [];
+  for (let y = 0; y < H; y += 5) for (let x = 0; x < W; x += 5) if (px[(y * W + x) * 4 + 3] > 128)
+    pts.push({ tx: x, ty: y, a: Math.random() * 6.3, r: Math.max(W, H) * (.3 + Math.random()), d: Math.random() * .8, c: ['#ff7a00', '#ff2a00', '#ffc14d', '#fff'][pts.length % 4] });
+  let start, boomed, raf;
+  const boom = () => { boomed = performance.now(); $('#intro').classList.add('boom'); $('#skip').hidden = true; pts.forEach(p => { p.a = Math.random() * 6.3; p.v = 2 + Math.random() * 14; p.x = p.tx; p.y = p.ty; }); };
+  const frame = now => {
+    start ||= now; const t = (now - start) / 1000;
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'lighter';
+    for (const p of pts) {
+      let x, y;
+      if (!boomed) {
+        const k = Math.min(1, Math.max(0, (t - p.d) / 2.4)), e = 1 - (1 - k) ** 4, a = p.a + (1 - e) * 5;
+        x = p.tx * e + (W / 2 + Math.cos(a) * p.r) * (1 - e); y = p.ty * e + (H / 2 + Math.sin(a) * p.r) * (1 - e);
+      } else {
+        p.x += Math.cos(p.a) * p.v; p.y += Math.sin(p.a) * p.v; p.v *= .97; p.y -= .4;
+        if (p.x < 0 || p.x > W || p.y < 0) { p.x = Math.random() * W; p.y = H; p.v = .5; p.a = -1.57; }
+        x = p.x; y = p.y;
+      }
+      g.fillStyle = p.c; g.fillRect(x, y, 2.5, 2.5);
+    }
+    if (!boomed && t > 4) boom();
+    raf = requestAnimationFrame(frame);
+  };
+  const end = () => { cancelAnimationFrame(raf); $('#intro').remove(); };
+  $('#enter').onclick = end; $('#skip').onclick = end;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { $('#intro').classList.add('boom'); $('#skip').hidden = true; }
+  else raf = requestAnimationFrame(frame);
+})();
+
+load().then(() => { go('home'); check(); setInterval(async () => { await check(); }, 60000); })
+  .catch(e => $('#app').textContent = 'تعذر تحميل الموقع: ' + e.message);
+</script>
+</body>
+</html>
